@@ -1,7 +1,4 @@
 flask
-dotenv
-flask-session
-functools
-sqlite3
+python-dotenv
 requests
 werkzeug

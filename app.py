@@ -2,14 +2,12 @@ from functools import wraps
 from dotenv import load_dotenv
 import os
 from flask import Flask, redirect, render_template, session, request
-from flask_session import Session
 import sqlite3, re, werkzeug.security, datetime, requests
 
 # Initialize application
 app = Flask(__name__)
 
 # Define constants
-USER_TYPES = ['admin', 'user']
 load_dotenv()
 OMDB_API = os.getenv("OMDB_API")
 TICKET_PRICES = {'adult': 15, 'child': 10, 'senior': 10}
@@ -19,9 +17,8 @@ DELETE_TYPES = ['showtimes', 'movies']
 
 # Configure session cookies 
 app.secret_key = os.getenv("SECRET_KEY")
-app.config['SESSION_TYPE'] = "filesystem"
-app.config['SESSION_PERMANENT'] = False
-Session(app)
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = "Lax"
 
 @app.template_filter("capitalize")
 def capitalize(word):
@@ -119,8 +116,6 @@ def register():
         # Ensure email is valid
         if not re.match(r'^[\w\-\.]+@([\w-]+\.)+[\w-]{2,}$', request.form.get("email")):
             return render_template("error.html", error="Error: Invalid email. ")
-        if not request.form.get("account") in USER_TYPES:
-            return render_template("error.html", error="Error: Invalid account type. ")
         # Connect to database and check if user already exists
         conn = sqlite3.connect("./wwmt.db")
         curr = conn.cursor()
@@ -131,7 +126,7 @@ def register():
         else:
             # Hash the password and insert the new user into the database
             hsh = werkzeug.security.generate_password_hash(request.form.get("password"))
-            curr.execute("INSERT INTO users (username, email, password, account) VALUES (?, ?, ?, ?)", (request.form.get("username"), request.form.get("email"), hsh, request.form.get("account"),))
+            curr.execute("INSERT INTO users (username, email, password, account) VALUES (?, ?, ?, ?)", (request.form.get("username"), request.form.get("email"), hsh, "user",))
         # Set the user_id in the session and redirect to the home page
         session['user_id'] = curr.execute("SELECT id FROM users WHERE username = ?", (request.form.get("username"),)).fetchall()[0][0]
         conn.commit()
@@ -212,9 +207,9 @@ def add():
     else:
         return render_template("add.html", user=user, username=username)
 
+@app.route("/add_movie", methods=['POST'])
 @login_required
 @admin_required
-@app.route("/add_movie", methods=['POST'])
 def add_movie():
     """Persist a selected OMDb movie into the local DB and redirect to its detail page."""
     # Get user credentials
@@ -250,9 +245,9 @@ def add_movie():
     conn.close()
     return redirect(f"/movie?id={wwmt_id}")
 
+@app.route("/showtimes", methods=['GET', 'POST'])
 @login_required
 @admin_required
-@app.route("/showtimes", methods=['GET', 'POST'])
 def showtimes():
     """Let admins create a showtime for a movie or list the showtimes they manage."""
     # Get user credentials
@@ -298,8 +293,8 @@ def showtimes():
         conn.close()
         return render_template("showtimes.html", user=user, username=username, all_showtimes=all_showtimes)
 
-@login_required
 @app.route("/change_password", methods=['GET', 'POST'])
+@login_required
 def reset_password():
     """Allows a logged-in user to change their account password."""
     # Establish database connection
@@ -364,8 +359,8 @@ def movie():
     conn.close()
     return render_template("movie.html", movie=movie, user=user, username=username, showtimes=new_showtimes)
 
-@login_required
 @app.route("/search", methods=['GET'])
+@login_required
 def search():
     """Search for movies by title and/or genre with paginated results."""
     # Get user credentials
@@ -414,8 +409,8 @@ def search():
     # Render search results page with pagination and filter information
     return render_template("movies.html", user=user, username=username, movies=movies, title="Search", page=page, query=query, genre=genre)
 
-@login_required
 @app.route("/buy", methods=['POST', 'GET'])
+@login_required
 def buy():
     """Handle ticket purchase form rendering and seat booking for a selected showtime."""
     # Establish database connection
@@ -436,6 +431,8 @@ def buy():
             tickets = [{'type': field, 'number': int(request.form.get(field))} for field in list(dict(request.form).keys())[:3]]
         except:
             return render_template("error.html", error="Please ensure number fields contain a number.", login=True, user=user, username=username)
+        if any(ticket['number'] < 0 for ticket in tickets):
+            return render_template("error.html", error="Ticket numbers cannot be negative.", login=True, user=user, username=username)
         # Verify at least one ticket is being purchased
         ok = False
         for ticket in tickets:
@@ -540,8 +537,8 @@ def buy():
         # Render purchase form with seating chart and showtime details
         return render_template("buy.html", user=user, username=username, showtime=record, seating=seating, capacity=record[6], showtime_id = record[0])
 
-@login_required
 @app.route("/tickets", methods=['GET'])
+@login_required
 def tickets():
     """List all tickets owned by the currently signed-in user, including validity status."""
     # Establish database connection
@@ -571,8 +568,8 @@ def tickets():
     # Render tickets page with user's tickets
     return render_template("tickets.html", user=user, username=username, tickets=tickets)
 
-@login_required
 @app.route("/refund", methods=['POST'])
+@login_required
 def refund():
     """Refund a valid ticket and update the related showtime capacity and revenue."""
     # Establish database connection
